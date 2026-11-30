@@ -1,0 +1,16 @@
+{
+  "name": "mothers-day-cover",
+  "private": true,
+  "type": "module",
+  "description": "Открытка-обложка ко Дню матери: мини-игра, анкета, селфи и журнальная обложка",
+  "scripts": {
+    "dev": "wrangler pages dev",
+    "deploy": "wrangler pages deploy"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0"
+  },
+  "devDependencies": {
+    "wrangler": "^4.169.1"
+  }
+}
