@@ -208,13 +208,14 @@ body[data-screen]:not([data-screen="intro"]) .deco-3 { bottom: -84px; right: -78
 .frame video, .frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: none; }
 .frame video { transform: scaleX(-1); }
 .frame[data-state="live"] video, .frame[data-state="counting"] video { display: block; }
-.frame[data-state="shot"] canvas { display: block; }
+.frame[data-state="live"] #live.is-ready, .frame[data-state="counting"] #live.is-ready { display: block; }
+.frame[data-state="shot"] #shot { display: block; }
 .frame-guide {
-  position: absolute; left: 30%; right: 30%; top: 24%; height: 36%; border-radius: 50%;
+  position: absolute; left: 34%; right: 34%; top: 27%; height: 27%; border-radius: 50%;
   border: 2px dashed rgba(255, 255, 255, 0.85); box-shadow: 0 0 0 1px rgba(43, 18, 32, 0.12);
   display: none; align-items: flex-end; justify-content: center; pointer-events: none;
 }
-.frame-guide span { transform: translateY(150%); font: 500 12px/1 var(--cond); letter-spacing: 0.18em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
+.frame-guide span { transform: translateY(150%); white-space: nowrap; font: 500 12px/1 var(--cond); letter-spacing: 0.18em; text-transform: uppercase; color: #fff; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
 .frame[data-state="live"] .frame-guide { display: flex; }
 .frame-idle { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 20px; text-align: center; }
 .frame[data-state="idle"] .frame-idle { display: flex; }
@@ -231,6 +232,8 @@ body[data-screen]:not([data-screen="intro"]) .deco-3 { bottom: -84px; right: -78
 .frame-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
 .frame-flash.go { animation: flash 0.5s ease-out; }
 @keyframes flash { from { opacity: 0.95; } to { opacity: 0; } }
+.zoom { display: flex; align-items: center; gap: 12px; font: 500 12.5px/1 var(--cond); letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink-soft); }
+.zoom input { flex: 1; min-width: 0; height: 32px; margin: 0; accent-color: var(--rose); }
 .btn-shutter { position: relative; padding-left: 52px; }
 .btn-shutter::before { content: ""; position: absolute; left: 22px; top: 50%; width: 18px; height: 18px; margin-top: -9px; border-radius: 50%; background: var(--rose); box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.25); }
 

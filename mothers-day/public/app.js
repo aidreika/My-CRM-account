@@ -450,6 +450,7 @@
     frameEl.dataset.state = mode;
     $("snap").hidden = mode !== "live";
     $("shotActions").hidden = mode !== "shot";
+    $("zoomRow").hidden = mode !== "shot";
     $("pickFile").hidden = mode === "counting";
     $("noPhoto").hidden = mode === "counting" || mode === "shot";
   }
@@ -473,13 +474,21 @@
     }
     $("camOn").disabled = true;
     try {
+      // Просим кадр 4:3 — это весь сенсор камеры. Режим 16:9 на телефонах обрезает
+      // сенсор по бокам, и лицо получается заметно крупнее. resizeMode: "none" не даёт
+      // браузеру вырезать нужный размер из более узкого режима.
       stream = await navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: "user", width: { ideal: 1920 }, height: { ideal: 1080 } },
+        video: { facingMode: "user", width: { ideal: 1440 }, height: { ideal: 1080 }, resizeMode: "none" },
       });
       video.srcObject = stream;
       await video.play().catch(() => {});
+      live.classList.remove("is-ready");
       setFrame("live");
+      if (!previewOn) {
+        previewOn = true;
+        requestAnimationFrame(previewLoop);
+      }
     } catch (error) {
       note.textContent = error && (error.name === "NotAllowedError" || error.name === "SecurityError")
         ? "Нет доступа к камере. Разреши его в настройках браузера или выбери фото из галереи."
@@ -495,19 +504,128 @@
     video.srcObject = null;
   }
 
-  // Кадрируем источник под пропорции обложки (как object-fit: cover).
-  function drawCropped(source, sw, sh, { mirror = false, anchorY = 0.5 } = {}) {
-    const ctx = shot.getContext("2d");
-    const ratio = W / H;
-    let cw = sw, ch = sw / ratio;
-    if (ch > sh) { ch = sh; cw = sh * ratio; }
-    const sx = (sw - cw) / 2;
-    const sy = (sh - ch) * anchorY;
+  // ---------- как кадр ложится на обложку ----------
+  // Если просто растянуть кадр на всю обложку, лицо выходит слишком крупным, а часть
+  // кадра срезается. Поэтому кадр ставится «с отъездом»: он виден целиком (или почти),
+  // а поля, которых в нём нет, заполняются его же размытым продолжением с мягкой границей.
+  const FACE_Y = 0.405; // центр лица по высоте обложки — там же, где овал-подсказка
+  const autoZoom = (sw, sh) => (sw >= sh ? 0.75 : 0.86); // горизонтальному кадру нужен отъезд побольше
+  const blurA = document.createElement("canvas");
+  const blurB = document.createElement("canvas");
+  const sharp = document.createElement("canvas");
+  blurA.width = 160; blurA.height = 225;
+  blurB.width = 32; blurB.height = 45;
+
+  function composePhoto(ctx, source, sw, sh, { mirror = false, zoom = autoZoom(sw, sh) } = {}) {
+    const cw = ctx.canvas.width;
+    const ch = ctx.canvas.height;
+    const fill = Math.max(cw / sw, ch / sh); // масштаб «заполнить всё», от него и отъезжаем
+    const fx = (cw - sw * fill) / 2;
+    const fy = (ch - sh * fill) * 0.4;
+    const dw = sw * fill * zoom;
+    const dh = sh * fill * zoom;
+    const dx = cw / 2 - (cw / 2 - fx) * zoom;
+    const dy = ch * FACE_Y - (ch * FACE_Y - fy) * zoom;
+    const flip = (c) => { if (mirror) { c.translate(cw, 0); c.scale(-1, 1); } };
+
+    // Размытый фон. Поля вокруг кадра заполняем его зеркальными отражениями — так
+    // картинка продолжается за край без «двойников», — а потом размываем: уменьшаем
+    // в два приёма и растягиваем обратно.
+    const a = blurA.getContext("2d");
+    const b = blurB.getContext("2d");
+    const k = blurA.width / cw;
+    const X = dx * k, Y = dy * k, Wd = dw * k, Hd = dh * k;
+    a.setTransform(1, 0, 0, 1, 0, 0);
+    a.drawImage(source, 0, 0, sw, sh, fx * k, fy * k, sw * fill * k, sh * fill * k);
+    const cols = X > 0.1 ? [-1, 0, 1] : [0];
+    const rows = [Y > 0.1 ? -1 : 0, 0, Y + Hd < blurA.height - 0.1 ? 1 : 0].filter((v, i, list) => list.indexOf(v) === i);
+    for (const i of cols) {
+      for (const j of rows) {
+        a.setTransform(i ? -1 : 1, 0, 0, j ? -1 : 1, i < 0 ? 2 * X : i > 0 ? 2 * (X + Wd) : 0, j < 0 ? 2 * Y : j > 0 ? 2 * (Y + Hd) : 0);
+        a.drawImage(source, 0, 0, sw, sh, X, Y, Wd, Hd);
+      }
+    }
+    a.setTransform(1, 0, 0, 1, 0, 0);
+    b.drawImage(blurA, 0, 0, blurB.width, blurB.height);
+    a.drawImage(blurB, 0, 0, blurA.width, blurA.height);
     ctx.save();
-    ctx.clearRect(0, 0, W, H);
-    if (mirror) { ctx.translate(W, 0); ctx.scale(-1, 1); }
-    ctx.drawImage(source, sx, sy, cw, ch, 0, 0, W, H);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    flip(ctx);
+    ctx.drawImage(blurA, 0, 0, cw, ch);
     ctx.restore();
+
+    // Резкий кадр с растушёванными краями — там, где у него есть поля.
+    if (sharp.width !== cw || sharp.height !== ch) { sharp.width = cw; sharp.height = ch; }
+    const l = sharp.getContext("2d");
+    l.globalCompositeOperation = "source-over";
+    l.clearRect(0, 0, cw, ch);
+    l.save();
+    flip(l);
+    l.drawImage(source, 0, 0, sw, sh, dx, dy, dw, dh);
+    l.restore();
+    const feather = cw * 0.07;
+    const clear = "rgba(0, 0, 0, 0)";
+    l.globalCompositeOperation = "destination-in";
+    if (dx > 0.5) {
+      const t = Math.min(0.45, feather / dw);
+      const g = l.createLinearGradient(dx, 0, dx + dw, 0);
+      g.addColorStop(0, clear); g.addColorStop(t, "#000"); g.addColorStop(1 - t, "#000"); g.addColorStop(1, clear);
+      l.fillStyle = g;
+      l.fillRect(0, 0, cw, ch);
+    }
+    const topInside = dy > 0.5;
+    const bottomInside = dy + dh < ch - 0.5;
+    if (topInside || bottomInside) {
+      const t = Math.min(0.45, feather / dh);
+      const g = l.createLinearGradient(0, dy, 0, dy + dh);
+      g.addColorStop(0, topInside ? clear : "#000"); g.addColorStop(t, "#000");
+      g.addColorStop(1 - t, "#000"); g.addColorStop(1, bottomInside ? clear : "#000");
+      l.fillStyle = g;
+      l.fillRect(0, 0, cw, ch);
+    }
+    l.globalCompositeOperation = "source-over";
+    ctx.drawImage(sharp, 0, 0);
+  }
+
+  // Исходный кадр храним отдельно, чтобы можно было менять масштаб уже после съёмки.
+  const raw = document.createElement("canvas");
+  const zoomInput = $("zoom");
+  let rawMirror = false;
+
+  function setRaw(source, sw, sh, mirror) {
+    const k = Math.min(1, 2048 / Math.max(sw, sh));
+    raw.width = Math.max(1, Math.round(sw * k));
+    raw.height = Math.max(1, Math.round(sh * k));
+    raw.getContext("2d").drawImage(source, 0, 0, sw, sh, 0, 0, raw.width, raw.height);
+    rawMirror = mirror;
+    zoomInput.value = String(Math.round(autoZoom(sw, sh) * 100));
+    recompose();
+  }
+
+  function recompose() {
+    if (!raw.width) return;
+    composePhoto(shot.getContext("2d"), raw, raw.width, raw.height, { mirror: rawMirror, zoom: Number(zoomInput.value) / 100 });
+  }
+
+  // Живой предпросмотр рисуется той же функцией, что и обложка: что видно — то и получится.
+  const live = $("live");
+  let previewOn = false;
+
+  function previewLoop() {
+    const mode = frameEl.dataset.state;
+    if (mode !== "live" && mode !== "counting") { previewOn = false; return; }
+    if (video.videoWidth) {
+      try {
+        composePhoto(live.getContext("2d"), video, video.videoWidth, video.videoHeight, { mirror: true });
+        live.classList.add("is-ready");
+      } catch {
+        live.classList.remove("is-ready"); // под холстом остаётся обычное видео
+        previewOn = false;
+        return;
+      }
+    }
+    requestAnimationFrame(previewLoop);
   }
 
   async function snap() {
@@ -523,7 +641,7 @@
     }
     counter.textContent = "";
     if (!stream || !video.videoWidth) { setFrame("idle"); return; }
-    drawCropped(video, video.videoWidth, video.videoHeight, { mirror: true });
+    setRaw(video, video.videoWidth, video.videoHeight, true);
     const flash = $("flash");
     flash.classList.remove("go");
     void flash.offsetWidth;
@@ -555,7 +673,7 @@
         sh = source.naturalHeight;
       }
       stopCamera();
-      drawCropped(source, sw, sh, { anchorY: 0.3 });
+      setRaw(source, sw, sh, false);
       setFrame("shot");
     } catch {
       $("camNote").textContent = "Не получилось открыть это фото. Попробуй другое.";
@@ -1247,6 +1365,7 @@
     startCamera();
   });
   $("shotOk").addEventListener("click", acceptShot);
+  zoomInput.addEventListener("input", recompose);
   $("pickFile").addEventListener("click", () => $("fileInput").click());
   $("fileInput").addEventListener("change", (event) => {
     loadFile(event.target.files && event.target.files[0]);
