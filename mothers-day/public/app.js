@@ -63,6 +63,7 @@
     photo: null, // canvas 1080×1520 или null
     blob: null,
     rerolls: 0,
+    bouquet: [], // цветы, пойманные в игре: они же стоят в вазе на обложке
   };
 
   // ======================================================================
@@ -70,7 +71,7 @@
   // ======================================================================
   function persist() {
     try {
-      localStorage.setItem(STORE_KEY, JSON.stringify({ answers: state.answers, screen: state.screen, qIndex: state.qIndex }));
+      localStorage.setItem(STORE_KEY, JSON.stringify({ answers: state.answers, screen: state.screen, qIndex: state.qIndex, bouquet: state.bouquet }));
     } catch { /* приватный режим — живём без сохранения */ }
   }
   function restore() {
@@ -78,6 +79,9 @@
       const saved = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
       if (!saved || typeof saved.answers !== "object") return false;
       state.answers = saved.answers || {};
+      state.bouquet = (Array.isArray(saved.bouquet) ? saved.bouquet : [])
+        .filter((f) => f && FLOWER_COLORS.includes(f.color) && f.petals >= 5 && f.petals <= 7 && f.r >= 10 && f.r <= 30)
+        .slice(0, CONFIG.flowersToWin);
       if (saved.screen === "question") {
         state.qIndex = Math.min(Math.max(0, saved.qIndex | 0), QUESTIONS.length - 1);
         return "question";
@@ -133,6 +137,67 @@
     ctx.arc(0, 0, r * 0.27, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
+  }
+
+  // Ваза с букетом. Рисуется в игре и — тот же самый букет — в углу обложки.
+  function drawBouquet(ctx, x, rimY, flowers, { scale = 1, sway = 0, squash = 1, lift = 0 } = {}) {
+    ctx.save();
+    ctx.translate(x, rimY);
+    ctx.scale(scale, scale);
+
+    // стебли, потом головки
+    const heads = flowers.map((flower, i) => {
+      const spread = ((i * 0.618034) % 1) * 2 - 1;
+      const angle = spread * 0.95 + sway;
+      const len = 46 + (i % 4) * 15 + lift;
+      return { ...flower, hx: Math.sin(angle) * len, hy: -Math.cos(angle) * len, angle };
+    });
+    ctx.lineCap = "round";
+    ctx.strokeStyle = "#4E8B5A";
+    ctx.lineWidth = 3.5;
+    for (const head of heads) {
+      ctx.beginPath();
+      ctx.moveTo(Math.sin(head.angle) * 6, 8);
+      ctx.quadraticCurveTo(Math.sin(head.angle) * 20, -20, head.hx, head.hy);
+      ctx.stroke();
+    }
+    for (const head of heads) drawFlower(ctx, head.hx, head.hy, head.r, head.color, head.petals, head.angle);
+
+    // ваза
+    ctx.scale(squash, 2 - squash);
+    const body = ctx.createLinearGradient(-44, 0, 44, 0);
+    body.addColorStop(0, "#C22C60");
+    body.addColorStop(0.45, "#E4558A");
+    body.addColorStop(1, "#A81F52");
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.moveTo(-30, 0);
+    ctx.bezierCurveTo(-34, 24, -50, 34, -44, 62);
+    ctx.bezierCurveTo(-40, 82, -30, 88, -24, 90);
+    ctx.lineTo(24, 90);
+    ctx.bezierCurveTo(30, 88, 40, 82, 44, 62);
+    ctx.bezierCurveTo(50, 34, 34, 24, 30, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#8E1846";
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 31, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(-22, 48, 6, 22, 0.16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Цветы для обложки: те, что пойманы в игре; если их меньше полного букета
+  // (игру пропустили) — добираем, чтобы ваза не стояла полупустой.
+  function bouquetFlowers() {
+    const flowers = state.bouquet.slice(0, CONFIG.flowersToWin);
+    for (let i = flowers.length; i < CONFIG.flowersToWin; i++) {
+      flowers.push({ color: FLOWER_COLORS[(i * 2 + 1) % FLOWER_COLORS.length], petals: 5 + (i % 3), r: 20 });
+    }
+    return flowers;
   }
 
   // ======================================================================
@@ -268,60 +333,12 @@
         ctx.fill();
       }
       ctx.globalAlpha = 1;
-      drawVase(rimY);
-      raf = requestAnimationFrame(frame);
-    }
-
-    function drawVase(rimY) {
-      const x = vaseX;
-      const squash = 1 + bump * 0.06;
-      const sway = finished ? Math.sin(elapsed * 2.2) * 0.05 : 0;
-
-      // букет: стебли, потом головки
-      const heads = caught.map((c, i) => {
-        const spread = ((i * 0.618034) % 1) * 2 - 1;
-        const angle = spread * 0.95 + sway;
-        const len = 46 + (i % 4) * 15 + (finished ? 6 : 0);
-        return { ...c, hx: x + Math.sin(angle) * len, hy: rimY - Math.cos(angle) * len, angle };
+      drawBouquet(ctx, vaseX, rimY, caught, {
+        sway: finished ? Math.sin(elapsed * 2.2) * 0.05 : 0,
+        squash: 1 + bump * 0.06,
+        lift: finished ? 6 : 0,
       });
-      ctx.lineCap = "round";
-      ctx.strokeStyle = "#4E8B5A";
-      ctx.lineWidth = 3.5;
-      for (const head of heads) {
-        ctx.beginPath();
-        ctx.moveTo(x + Math.sin(head.angle) * 6, rimY + 8);
-        ctx.quadraticCurveTo(x + Math.sin(head.angle) * 20, rimY - 20, head.hx, head.hy);
-        ctx.stroke();
-      }
-      for (const head of heads) drawFlower(ctx, head.hx, head.hy, head.r, head.color, head.petals, head.angle);
-
-      // ваза
-      ctx.save();
-      ctx.translate(x, rimY);
-      ctx.scale(squash, 2 - squash);
-      const body = ctx.createLinearGradient(-44, 0, 44, 0);
-      body.addColorStop(0, "#C22C60");
-      body.addColorStop(0.45, "#E4558A");
-      body.addColorStop(1, "#A81F52");
-      ctx.fillStyle = body;
-      ctx.beginPath();
-      ctx.moveTo(-30, 0);
-      ctx.bezierCurveTo(-34, 24, -50, 34, -44, 62);
-      ctx.bezierCurveTo(-40, 82, -30, 88, -24, 90);
-      ctx.lineTo(24, 90);
-      ctx.bezierCurveTo(30, 88, 40, 82, 44, 62);
-      ctx.bezierCurveTo(50, 34, 34, 24, 30, 0);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = "#8E1846";
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 31, 7, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "rgba(255, 255, 255, 0.28)";
-      ctx.beginPath();
-      ctx.ellipse(-22, 48, 6, 22, 0.16, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      raf = requestAnimationFrame(frame);
     }
 
     function start() {
@@ -354,7 +371,8 @@
     stage.addEventListener("pointermove", onPointer);
     window.addEventListener("keydown", onKey);
     window.addEventListener("resize", () => { if (running) resize(); });
-    return { start, stop };
+    const flowers = () => caught.map(({ color, petals, r }) => ({ color, petals, r }));
+    return { start, stop, flowers };
   })();
 
   // ======================================================================
@@ -697,7 +715,13 @@
   const tidy = (value) => String(value || "").replace(/\s+/g, " ").trim().replace(/^[«"“„']+|[»"”'.!?,;:…\s]+$/g, "");
   const lowerFirst = (s) => (s ? s[0].toLowerCase() + s.slice(1) : s);
   const upperFirst = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
-  const shorten = (s, max = 40) => (s.length <= max ? s : `${s.slice(0, max).replace(/[\s,]+\S*$/, "")}…`);
+  // Слишком длинный ответ обрезаем по границе слова и не оставляем в конце предлог или союз.
+  const shorten = (s, max = 56) => {
+    if (s.length <= max) return s;
+    const tail = /[\s,;:—-]+$/;
+    return s.slice(0, max + 1).replace(/\s+\S*$/, "").replace(tail, "")
+      .replace(/\s+(и|а|но|или|что|как|где|в|во|на|с|со|к|ко|по|за|из|у|о|об|от|до|для)$/i, "").replace(tail, "");
+  };
 
   function localCover(answers) {
     const a = (id) => shorten(tidy(answers[id]));
@@ -1051,6 +1075,10 @@
     // --- нижний блок: считаем снизу вверх, при нехватке места ужимаем ---
     const rowW = W - M * 2;
     const STICKER_R = 96;
+    // Правый нижний угол занят букетом из игры: строки анонсов и подвал его обходят.
+    const BOUQUET = { x: W - 150, rimY: H - 152, scale: 1.36 };
+    const bouquetLeft = BOUQUET.x - 122;
+    const besideBouquet = bouquetLeft - 14 - M;
     const plan = (scale) => {
       const s = (n) => Math.round(n * scale);
       const heroText = cover.hero.toUpperCase();
@@ -1067,7 +1095,10 @@
         const kicker = (item.kicker || "Сенсация").toUpperCase();
         ctx.font = font.cond(700, s(24));
         const kickerW = spacedWidth(ctx, kicker, 3) + 18;
-        const fit = fitText(ctx, item.text, (px) => font.cond(400, px), { maxW: rowW, max: s(33), min: s(25), maxLines: 2, lh: 1.22, indent: kickerW });
+        // Сначала пробуем уместить в одну строку, уменьшая кегль, и только потом переносим.
+        const rowFont = (px) => font.cond(400, px);
+        let fit = fitText(ctx, item.text, rowFont, { maxW: besideBouquet, max: s(33), min: s(27), maxLines: 1, lh: 1.22, indent: kickerW });
+        if (fit.truncated) fit = fitText(ctx, item.text, rowFont, { maxW: besideBouquet, max: s(30), min: s(24), maxLines: 2, lh: 1.22, indent: kickerW });
         return { kicker, kickerW, fit };
       });
       const rowGap = s(16);
@@ -1147,7 +1178,7 @@
     fillSpaced(ctx, label, M, y + s(22), 5, "left");
     const labelW = spacedWidth(ctx, label, 5);
     ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
-    ctx.fillRect(M + labelW + 18, y + s(13), rowW - labelW - 18, 2);
+    ctx.fillRect(M + labelW + 18, y + s(13), besideBouquet - labelW - 18, 2);
     y += layout.labelH;
     for (const row of layout.rows) {
       ctx.fillStyle = SUN;
@@ -1165,18 +1196,38 @@
       y += row.fit.height + layout.rowGap;
     }
 
-    // --- подвал: подпись и «штрихкод» ---
+    // --- подвал: подпись, «штрихкод» и букет из игры ---
     ctx.fillStyle = "rgba(255, 255, 255, 0.4)";
-    ctx.fillRect(M, H - 108, rowW, 2);
-    ctx.font = font.hand(50);
+    ctx.fillRect(M, H - 108, besideBouquet, 2);
+    const barcodeX = bouquetLeft - 14 - 150;
+    drawBarcode(ctx, barcodeX, H - 92, 150, 56);
+    ctx.font = font.cond(500, 17);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
+    const priceLeft = barcodeX - 16 - Math.max(spacedWidth(ctx, "ЦЕНА: БЕСЦЕННО", 3), spacedWidth(ctx, "ТИРАЖ: 1 ЭКЗ.", 3));
+    fillSpaced(ctx, "ЦЕНА: БЕСЦЕННО", barcodeX - 16, H - 46, 3, "right");
+    fillSpaced(ctx, "ТИРАЖ: 1 ЭКЗ.", barcodeX - 16, H - 72, 3, "right");
+    // подпись ужимаем, если она не помещается слева от ценника
+    let signSize = 50;
+    ctx.font = font.hand(signSize);
+    while (signSize > 34 && M + ctx.measureText(CONFIG.signature).width > priceLeft - 22) {
+      signSize -= 2;
+      ctx.font = font.hand(signSize);
+    }
     ctx.fillStyle = "#FFFFFF";
     ctx.textAlign = "left";
     ctx.fillText(CONFIG.signature, M, H - 44);
-    drawBarcode(ctx, W - M - 150, H - 92, 150, 56);
-    ctx.font = font.cond(500, 17);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.85)";
-    fillSpaced(ctx, "ЦЕНА: БЕСЦЕННО", W - M - 166, H - 46, 3, "right");
-    fillSpaced(ctx, "ТИРАЖ: 1 ЭКЗ.", W - M - 166, H - 72, 3, "right");
+
+    // мягкая подсветка за букетом и тень под вазой, чтобы он не терялся на тёмном
+    const glow = ctx.createRadialGradient(BOUQUET.x, BOUQUET.rimY - 40, 10, BOUQUET.x, BOUQUET.rimY - 40, 200);
+    glow.addColorStop(0, "rgba(255, 214, 190, 0.2)");
+    glow.addColorStop(1, "rgba(255, 214, 190, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(BOUQUET.x - 200, BOUQUET.rimY - 230, 400, 400);
+    ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+    ctx.beginPath();
+    ctx.ellipse(BOUQUET.x, BOUQUET.rimY + 90 * BOUQUET.scale, 66, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+    drawBouquet(ctx, BOUQUET.x, BOUQUET.rimY, bouquetFlowers(), { scale: BOUQUET.scale, lift: 6 });
     return canvas;
   }
 
@@ -1247,6 +1298,7 @@
     $("editorial").hidden = !state.cover.letter;
     $("editorialText").textContent = state.cover.letter || "";
     $("signature").textContent = CONFIG.signature;
+    $("bouquetNote").hidden = state.bouquet.length === 0;
   }
 
   function isIOS() {
@@ -1340,6 +1392,7 @@
     game.start();
   });
   const leaveGame = () => {
+    state.bouquet = game.flowers();
     game.stop();
     state.qIndex = 0;
     renderQuestion();

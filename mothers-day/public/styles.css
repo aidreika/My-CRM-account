@@ -256,6 +256,7 @@ body[data-screen]:not([data-screen="intro"]) .deco-3 { bottom: -84px; right: -78
 }
 @keyframes reveal { from { opacity: 0; transform: rotate(4deg) translateY(40px) scale(0.92); } to { opacity: 1; transform: rotate(-1.2deg); } }
 #saveHint { text-align: center; margin-top: 2px; }
+#bouquetNote { text-align: center; margin-top: 20px; font: italic 500 16px/1.35 var(--serif); color: var(--rose-deep); }
 
 .letter { margin-top: 44px; padding-top: 30px; border-top: 1.5px solid var(--line); }
 .reveal { list-style: none; margin: 18px 0 0; padding: 0; display: grid; gap: 14px; }
